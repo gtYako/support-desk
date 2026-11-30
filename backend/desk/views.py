@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.contrib.auth import get_user_model
 from .labels import UserChoiceField
+from .roles import role, APPLICANT, WORKER, ADMIN
 from django.db.models import Q
 from django.utils import timezone
 from django_filters import rest_framework as filters
@@ -40,12 +41,16 @@ class TicketViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs=Ticket.objects.select_related('category','applicant','assignee').order_by('-created_at','-id')
         user=self.request.user
-        return qs if user.is_staff else qs.filter(Q(applicant=user)|Q(assignee=user))
+        current_role=role(user)
+        if current_role == ADMIN: return qs
+        if current_role == WORKER: return qs.filter(assignee=user)
+        if current_role == APPLICANT: return qs.filter(applicant=user)
+        return qs.none()
     def perform_create(self,serializer): serializer.save(applicant=self.request.user)
     @transaction.atomic
     def update(self,request,*args,**kwargs):
         instance=self.get_queryset().select_for_update().get(pk=self.get_object().pk)
-        if not (request.user.is_staff or instance.assignee_id==request.user.id or instance.applicant_id==request.user.id):
+        if not (role(request.user) == ADMIN or (role(request.user) == WORKER and instance.assignee_id == request.user.id) or (role(request.user) == APPLICANT and instance.applicant_id == request.user.id)):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied()
         serializer=self.get_serializer(instance,data=request.data,partial=kwargs.pop('partial',False))
@@ -60,10 +65,38 @@ class TicketViewSet(viewsets.ModelViewSet):
         if request.method=='GET':
             return Response(CommentSerializer(ticket.comments.select_related('author').order_by('created_at'),many=True).data)
         if ticket.status=='closed': raise ValidationError({'detail':'Закрытое обращение нельзя комментировать.'})
+        if 'author' in request.data:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('Автор определяется сервером.')
         serializer=CommentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save(ticket=ticket,author=request.user)
         return Response(serializer.data,status=status.HTTP_201_CREATED)
+    @action(detail=True,methods=['post'])
+    @transaction.atomic
+    def assign(self,request,pk=None):
+        from rest_framework.exceptions import PermissionDenied
+        from django.contrib.auth import get_user_model
+        if role(request.user) != ADMIN:
+            raise PermissionDenied('Назначение доступно только администратору.')
+        ticket = self.get_queryset().select_for_update().get(pk=self.get_object().pk)
+        if ticket.status == Ticket.Status.CLOSED:
+            raise ValidationError({'detail':'Закрытое обращение сначала нужно переоткрыть.'})
+        user_id = request.data.get('assignee')
+        if user_id is None:
+            assignee = None
+        else:
+            try:
+                assignee = get_user_model().objects.get(pk=user_id, is_active=True, groups__name=WORKER)
+            except (get_user_model().DoesNotExist, ValueError, TypeError):
+                raise ValidationError({'assignee':'Выберите действующего исполнителя.'})
+        old = ticket.assignee
+        if old != assignee:
+            ticket.assignee = assignee
+            ticket.save(update_fields=['assignee','updated_at'])
+            TicketEvent.objects.create(ticket=ticket,user=request.user,kind='assignment',old_assignee=old,new_assignee=assignee)
+        return Response(self.get_serializer(ticket).data)
+
     @action(detail=True,methods=['get'])
     def events(self,request,pk=None):
         ticket=self.get_object()

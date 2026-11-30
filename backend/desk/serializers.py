@@ -1,7 +1,9 @@
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from .labels import UserRelatedField
+from .roles import role, ADMIN, WORKER, APPLICANT
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from .models import Ticket, TicketCategory, Comment, TicketEvent
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -19,13 +21,10 @@ class TicketSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
         request = self.context.get('request')
-        if not request or not request.user.is_authenticated:
-            return fields
-        user = request.user
+        current_role = role(request.user) if request else None
         instance = self.instance if isinstance(self.instance, Ticket) else None
-        if not user.is_staff:
-            fields['assignee'].read_only = True
-        if instance is None or not (user.is_staff or instance.assignee_id == user.id):
+        fields['assignee'].read_only = True  # Назначение выполняется отдельным действием.
+        if instance is None or current_role == APPLICANT:
             fields['status'].read_only = True
         if instance is not None and instance.status == Ticket.Status.CLOSED:
             for name in ('category', 'subject', 'description', 'priority', 'assignee', 'response_due'):
@@ -34,41 +33,40 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def get_overdue(self,obj):
         return obj.status == 'new' and obj.response_due < timezone.now()
+
     def validate(self, attrs):
-        now=timezone.now()
-        if 'response_due' in attrs and attrs['response_due'] < (self.instance.created_at if self.instance else now):
-            raise serializers.ValidationError({'response_due':'Срок не может быть раньше создания обращения.'})
-        user=self.context['request'].user
-        submitted = self.initial_data
-        if 'assignee' in submitted and not user.is_staff:
-            raise serializers.ValidationError({'assignee':'Назначение доступно администратору.'})
-        if 'status' in submitted:
-            new_status = submitted['status']
-            if not self.instance and new_status != Ticket.Status.NEW:
-                raise serializers.ValidationError({'status':'Новая заявка должна иметь статус new.'})
-            if self.instance and not (user.is_staff or self.instance.assignee_id == user.id) and new_status != self.instance.status:
-                raise serializers.ValidationError({'status':'Статус меняет исполнитель или администратор.'})
-        if self.instance and self.instance.status == Ticket.Status.CLOSED:
-            allowed = {'status'} if user.is_staff else set()
-            if set(submitted) - allowed:
-                raise serializers.ValidationError({'status':'Закрытое обращение сначала нужно переоткрыть.'})
+        user = self.context['request'].user
+        current_role = role(user)
+        submitted = set(self.initial_data)
+        if 'assignee' in submitted:
+            raise PermissionDenied('Назначение выполняется отдельным действием.')
+        if 'applicant' in submitted:
+            raise PermissionDenied('Заявитель устанавливается сервером.')
+        if 'response_due' in attrs and attrs['response_due'] < (self.instance.created_at if self.instance else timezone.now()):
+            raise serializers.ValidationError({'response_due': 'Срок не может быть раньше создания обращения.'})
         if not self.instance:
-            if attrs.get('status',Ticket.Status.NEW) != Ticket.Status.NEW:
-                raise serializers.ValidationError({'status':'Новая заявка должна иметь статус new.'})
-            if attrs.get('assignee') and not user.is_staff:
-                raise serializers.ValidationError({'assignee':'Назначение доступно администратору.'})
-        else:
-            old=self.instance.status
-            new=attrs.get('status',old)
-            if old == Ticket.Status.CLOSED:
-                if not user.is_staff or new != Ticket.Status.IN_PROGRESS or set(attrs) != {'status'}:
-                    raise serializers.ValidationError({'status':'Закрытое обращение может открыть только администратор отдельным запросом.'})
-            elif new != old and (old,new) not in [('new','in_progress'),('in_progress','closed')]:
-                raise serializers.ValidationError({'status':'Недопустимый переход.'})
-            if 'assignee' in attrs and not user.is_staff:
-                raise serializers.ValidationError({'assignee':'Назначение доступно администратору.'})
-            if new != old and not (user.is_staff or self.instance.assignee_id == user.id):
-                raise serializers.ValidationError({'status':'Статус меняет исполнитель или администратор.'})
+            if current_role != APPLICANT:
+                raise PermissionDenied('Создать обращение может заявитель.')
+            if self.initial_data.get('status', Ticket.Status.NEW) != Ticket.Status.NEW:
+                raise serializers.ValidationError({'status': 'Начальный статус — новая.'})
+            return attrs
+        old = self.instance.status
+        if current_role == APPLICANT:
+            if old != Ticket.Status.NEW or submitted - {'subject', 'description'}:
+                raise PermissionDenied('Заявитель может изменить только тему и описание нового обращения.')
+        elif current_role == WORKER:
+            if self.instance.assignee_id != user.id or submitted - {'status'}:
+                raise PermissionDenied('Исполнитель может менять только статус назначенного обращения.')
+        elif current_role != ADMIN:
+            raise PermissionDenied('Нет прав на изменение.')
+        if old == Ticket.Status.CLOSED and (current_role != ADMIN or submitted != {'status'}):
+            raise serializers.ValidationError({'status':'Закрытое обращение сначала нужно переоткрыть администратору.'})
+        new = attrs.get('status', old)
+        allowed = {('new','in_progress'), ('in_progress','closed')}
+        if current_role == ADMIN:
+            allowed.add(('closed','in_progress'))
+        if new != old and (old,new) not in allowed:
+            raise serializers.ValidationError({'status':'Недопустимый переход.'})
         return attrs
 
 class CommentSerializer(serializers.ModelSerializer):

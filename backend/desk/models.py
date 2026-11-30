@@ -46,8 +46,11 @@ class Comment(models.Model):
 class TicketEvent(models.Model):
     ticket=models.ForeignKey(Ticket,verbose_name='Обращение',on_delete=models.CASCADE,related_name='events')
     user=models.ForeignKey(settings.AUTH_USER_MODEL,verbose_name='Пользователь',on_delete=models.PROTECT)
-    old_status=models.CharField('Прежний статус',max_length=20,choices=Ticket.Status.choices)
-    new_status=models.CharField('Новый статус',max_length=20,choices=Ticket.Status.choices)
+    kind=models.CharField('Тип',max_length=20,choices=[('status','Статус'),('assignment','Назначение')],default='status')
+    old_assignee=models.ForeignKey(settings.AUTH_USER_MODEL,verbose_name='Прежний исполнитель',null=True,blank=True,on_delete=models.PROTECT,related_name='+')
+    new_assignee=models.ForeignKey(settings.AUTH_USER_MODEL,verbose_name='Новый исполнитель',null=True,blank=True,on_delete=models.PROTECT,related_name='+')
+    old_status=models.CharField('Прежний статус',max_length=20,choices=Ticket.Status.choices,blank=True)
+    new_status=models.CharField('Новый статус',max_length=20,choices=Ticket.Status.choices,blank=True)
     created_at=models.DateTimeField('Создано',auto_now_add=True)
 
     class Meta:
