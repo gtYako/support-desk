@@ -93,3 +93,10 @@ class PermissionTests(APITestCase):
         r=self.client.post('/api/token/',{'username':'a','password':'strongpass123'},format='json'); self.assertEqual(r.status_code,200); self.client.credentials(HTTP_AUTHORIZATION='Bearer '+r.data['access']); self.assertEqual(self.client.get('/api/me/').data['role'],'Заявитель')
     def test_refresh_reuse(self):
         r=self.client.post('/api/token/',{'username':'a','password':'strongpass123'},format='json'); token=r.data['refresh']; fresh=self.client.post('/api/token/refresh/',{'refresh':token},format='json'); self.assertEqual(fresh.status_code,200); self.assertEqual(self.client.post('/api/token/refresh/',{'refresh':token},format='json').status_code,401)
+
+    def test_comment_html_form_has_text_field(self):
+        self.auth(self.a)
+        response = self.client.get(self.url+'comments/', HTTP_ACCEPT='text/html')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="text"')
+        self.assertNotContains(response, 'name="subject"')

@@ -35,6 +35,10 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 
 class TicketViewSet(viewsets.ModelViewSet):
     serializer_class=TicketSerializer
+    def get_serializer_class(self):
+        if self.action == 'comments':
+            return CommentSerializer
+        return super().get_serializer_class()
     filterset_class=TicketFilter
     search_fields=('subject',)
     http_method_names=['get','post','patch','put','head','options']
