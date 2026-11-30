@@ -1,0 +1,12 @@
+{% extends "rest_framework/api.html" %}
+{% load display_names %}
+{% block userlinks %}
+  {% if user.is_authenticated %}
+    <li class="navbar-text">{{ user|display_user }}</li>
+    <li><form method="post" action="{% url 'rest_framework:logout' %}?next={{ request.path|urlencode }}">
+      {% csrf_token %}<button type="submit" class="btn btn-link navbar-btn">Выйти</button>
+    </form></li>
+  {% else %}
+    <li><a href="{% url 'rest_framework:login' %}?next={{ request.path|urlencode }}">Войти</a></li>
+  {% endif %}
+{% endblock %}
