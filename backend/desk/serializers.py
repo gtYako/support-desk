@@ -1,6 +1,6 @@
 from django.utils import timezone
 from django.contrib.auth import get_user_model
-from .labels import UserRelatedField
+from .labels import UserRelatedField, user_label
 from .roles import role, ADMIN, WORKER, APPLICANT
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -14,6 +14,9 @@ class CategorySerializer(serializers.ModelSerializer):
 class TicketSerializer(serializers.ModelSerializer):
     assignee = UserRelatedField(label='Исполнитель', queryset=get_user_model().objects.all(), required=False, allow_null=True)
     overdue=serializers.SerializerMethodField(label='Просрочено')
+    assignee_name=serializers.SerializerMethodField(label='Имя исполнителя')
+    def get_assignee_name(self, obj):
+        return user_label(obj.assignee) if obj.assignee else None
     class Meta:
         model=Ticket
         fields='__all__'
@@ -70,12 +73,20 @@ class TicketSerializer(serializers.ModelSerializer):
         return attrs
 
 class CommentSerializer(serializers.ModelSerializer):
+    author_name=serializers.SerializerMethodField(label='Автор')
+    def get_author_name(self, obj): return user_label(obj.author)
     class Meta:
         model=Comment
-        fields=('id','ticket','author','text','created_at')
+        fields=('id','ticket','author','author_name','text','created_at')
         read_only_fields=('ticket','author','created_at')
 
 class EventSerializer(serializers.ModelSerializer):
+    user_name=serializers.SerializerMethodField()
+    old_assignee_name=serializers.SerializerMethodField()
+    new_assignee_name=serializers.SerializerMethodField()
+    def get_user_name(self, obj): return user_label(obj.user)
+    def get_old_assignee_name(self, obj): return user_label(obj.old_assignee) if obj.old_assignee else None
+    def get_new_assignee_name(self, obj): return user_label(obj.new_assignee) if obj.new_assignee else None
     class Meta:
         model=TicketEvent
         fields='__all__'

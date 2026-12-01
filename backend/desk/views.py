@@ -110,4 +110,4 @@ class TicketViewSet(viewsets.ModelViewSet):
     @action(detail=True,methods=['get'])
     def events(self,request,pk=None):
         ticket=self.get_object()
-        return Response(EventSerializer(ticket.events.select_related('user').order_by('created_at','id'),many=True).data)
+        return Response(EventSerializer(ticket.events.select_related('user','old_assignee','new_assignee').order_by('created_at','id'),many=True).data)

@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework_simplejwt.views import TokenObtainPairView
 from .roles import APPLICANT, role
+from .labels import user_label
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False, validators=[validate_password])
@@ -40,4 +41,4 @@ class WorkersView(views.APIView):
         from .roles import ADMIN, WORKER
         if role(request.user) != ADMIN: raise PermissionDenied()
         users = get_user_model().objects.filter(groups__name=WORKER, is_active=True).distinct()
-        return Response([{'id':u.id, 'username':u.username} for u in users])
+        return Response([{'id':u.id, 'username':u.username, 'display_name':user_label(u)} for u in users])
