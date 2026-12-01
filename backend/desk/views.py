@@ -63,6 +63,12 @@ class TicketViewSet(viewsets.ModelViewSet):
         ticket=serializer.save()
         if old != ticket.status: TicketEvent.objects.create(ticket=ticket,user=request.user,old_status=old,new_status=ticket.status)
         return Response(serializer.data)
+    @action(detail=False, methods=['get'])
+    def summary(self, request):
+        from django.db.models import Count
+        qs = self.filter_queryset(self.get_queryset())
+        return Response({'statuses': list(qs.values('status').annotate(count=Count('id'))), 'priorities': list(qs.values('priority').annotate(count=Count('id')))})
+
     @action(detail=True,methods=['get','post'])
     def comments(self,request,pk=None):
         ticket=self.get_object()

@@ -32,3 +32,12 @@ class MeView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
     def get(self, request):
         return Response({'id':request.user.id, 'username':request.user.username, 'role':role(request.user)})
+
+class WorkersView(views.APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def get(self, request):
+        from rest_framework.exceptions import PermissionDenied
+        from .roles import ADMIN, WORKER
+        if role(request.user) != ADMIN: raise PermissionDenied()
+        users = get_user_model().objects.filter(groups__name=WORKER, is_active=True).distinct()
+        return Response([{'id':u.id, 'username':u.username} for u in users])
